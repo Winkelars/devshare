@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # devshare – fluechtige, IdP-geschuetzte Subdomains anlegen.
 #
-#   devshare 3001               -> https://dev-<zufall>.@DOMAIN@ -> 127.0.0.1:3001
+#   devshare 3001               -> https://dev-<zufall>.larsw.net -> 127.0.0.1:3001
 #   devshare                    fragt nach dem Port
 #   devshare 3001 --name wiki   eigene Kennung statt Zufall
 #   devshare 3001 --ttl 2h      Gueltigkeit (Standard 90m)
@@ -11,6 +11,7 @@
 #   devshare allow add <login>  GitHub-Konto freischalten
 #   devshare allow list         wer darf sich anmelden
 #   devshare requests           offene Zugriffsanfragen
+#   devshare doctor             Konfiguration und Erreichbarkeit pruefen
 #
 # Jede Freigabe laeuft nach der TTL automatisch aus (systemd-Timer).
 
@@ -222,6 +223,108 @@ cmd_list() {
     done
 }
 
+# ---------- Diagnose ----------
+
+cmd_doctor() {
+    need_root "$@"
+    local ok=0 warn=0 fail=0
+    line() { printf '  %-34s %s\n' "$1" "$2"; }
+
+    echo "devshare – Konfiguration"
+    echo "-----------------------------------------------------------"
+
+    if [[ ! -r $ENVFILE ]]; then
+        line ".env" "FEHLT ($ENVFILE)"; fail=$((fail+1))
+    else
+        line ".env" "vorhanden"
+        local cid csec
+        cid=$(awk -F= '/^OAUTH2_PROXY_CLIENT_ID=/{print $2}' "$ENVFILE")
+        csec=$(awk -F= '/^OAUTH2_PROXY_CLIENT_SECRET=/{print $2}' "$ENVFILE")
+        if [[ "$cid" == *CHANGEME* || -z "$cid" ]]; then
+            line "Client-ID" "FEHLT (CHANGEME)"; fail=$((fail+1))
+        else
+            line "Client-ID" "${cid:0:8}… (${#cid} Zeichen)"
+        fi
+        if [[ "$csec" == *CHANGEME* || -z "$csec" ]]; then
+            line "Client-Secret" "FEHLT (CHANGEME)"; fail=$((fail+1))
+        else
+            line "Client-Secret" "gesetzt (${#csec} Zeichen)"
+        fi
+        if grep -q '^OAUTH2_PROXY_COOKIE_SECRET=' "$ENVFILE"; then
+            line "Cookie-Secret" "gesetzt"
+        else
+            line "Cookie-Secret" "FEHLT"; fail=$((fail+1))
+        fi
+    fi
+
+    echo
+    echo "GitHub-OAuth-App"
+    echo "-----------------------------------------------------------"
+    echo "  In der App muss als Authorization callback URL stehen:"
+    echo
+    echo "      https://auth.$SUFFIX/oauth2/callback"
+    echo
+    echo "  Genau so, ohne Schraegstrich am Ende, ohne Port."
+    echo "  Die Homepage URL ist ein anderes Feld und spielt hier keine Rolle."
+    echo "  Nach einer Aenderung: 'Update application' klicken."
+    echo
+
+    echo "Allowlist"
+    echo "-----------------------------------------------------------"
+    local n; n=$(allowed_logins | wc -l)
+    if (( n == 0 )); then
+        line "erlaubte Konten" "LEER – es kommt niemand durch"; fail=$((fail+1))
+    else
+        line "erlaubte Konten" "$n ($(allowed_logins | paste -sd, -))"
+    fi
+
+    echo
+    echo "Dienste"
+    echo "-----------------------------------------------------------"
+    if curl -s --max-time 5 -o /dev/null http://127.0.0.1:4180/ping; then
+        line "oauth2-proxy" "erreichbar"
+    else
+        line "oauth2-proxy" "NICHT erreichbar"; fail=$((fail+1))
+    fi
+    if systemctl is-active --quiet nginx-dev; then
+        line "Router (nginx-dev)" "aktiv"
+    else
+        line "Router (nginx-dev)" "inaktiv"; fail=$((fail+1))
+    fi
+    if systemctl is-active --quiet nginx; then
+        line "Haupt-nginx" "aktiv"
+    else
+        line "Haupt-nginx" "inaktiv"; fail=$((fail+1))
+    fi
+
+    echo
+    echo "Erreichbarkeit"
+    echo "-----------------------------------------------------------"
+    if getent hosts "auth.$SUFFIX" >/dev/null 2>&1; then
+        line "DNS auth.$SUFFIX" "loest auf"
+    else
+        line "DNS auth.$SUFFIX" "loest NICHT auf"; fail=$((fail+1))
+    fi
+    # Gegen den Origin pruefen, nicht gegen Cloudflare: 127.0.0.1 mit SNI.
+    if echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "auth.$SUFFIX" >/dev/null 2>&1 \
+       && echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "auth.$SUFFIX" 2>/dev/null \
+          | openssl x509 -noout -checkend 0 >/dev/null 2>&1; then
+        line "TLS auth.$SUFFIX" "Origin-Zertifikat gueltig"
+    else
+        line "TLS auth.$SUFFIX" "Origin-Zertifikat fehlt/ungueltig"; warn=$((warn+1))
+    fi
+
+    echo
+    if (( fail > 0 )); then
+        echo "  $fail Punkt(e) muessen behoben werden."
+    elif (( warn > 0 )); then
+        echo "  Laeuft, mit $warn Warnung(en)."
+    else
+        echo "  Alles in Ordnung."
+    fi
+    return 0
+}
+
 # ---------- Allowlist ----------
 
 valid_login() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]]; }
@@ -328,6 +431,7 @@ cmd_requests() {
 }
 
 case "${1:-}" in
+    doctor|check) shift; cmd_doctor "$@" ;;
     allow)     shift; cmd_allow "$@" ;;
     requests|req) shift; cmd_requests "$@" ;;
     list|ls)   cmd_list ;;

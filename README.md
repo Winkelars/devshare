@@ -134,6 +134,8 @@ devshare list                  # aktive Freigaben mit Restzeit
 devshare rm wiki               # sofort beenden
 devshare allow list            # wer darf sich anmelden
 devshare requests              # offene Zugriffsanfragen
+devshare doctor                # Konfiguration und Erreichbarkeit prüfen
+devshare doctor                # Konfiguration und Erreichbarkeit prüfen
 ```
 
 ### Lebensdauer

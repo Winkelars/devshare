@@ -27,6 +27,37 @@ Nach einer Änderung an `.env` den Proxy neu starten:
 cd /opt/devshare && docker compose up -d --force-recreate
 ```
 
+## „Be careful! The redirect_uri is not associated with this application"
+
+GitHub zeigt das **nach** dem Login. Es bedeutet: die Callback-URL, die
+devshare schickt, steht nicht (exakt) in der OAuth-App.
+
+Was devshare schickt, zeigt:
+
+```bash
+devshare doctor
+```
+
+Es muss genau das dort stehen:
+
+```
+https://auth.<domain>/oauth2/callback
+```
+
+Häufige Abweichungen, die GitHub als Fehler wertet:
+
+| Abweichung | Beispiel |
+| --- | --- |
+| Port angegeben | `https://auth.<domain>:1337/oauth2/callback` |
+| Schrägstrich am Ende | `…/oauth2/callback/` |
+| falscher Host | `https://dev.<domain>/…` oder `auth.dev.<domain>` |
+| http statt https | `http://auth.<domain>/…` |
+| Feld leer gelassen | gar keine Callback-URL eingetragen |
+| nicht gespeichert | Feld ausgefüllt, aber „Update application" nicht geklickt |
+
+Die *Homepage URL* ist ein anderes Feld — sie wird für diesen Fehler nicht
+geprüft.
+
 ## 502 Bad Gateway
 
 Das Backend lauscht nicht auf dem Port, den devshare eingetragen hat.

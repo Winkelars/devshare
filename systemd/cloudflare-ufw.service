@@ -1,0 +1,8 @@
+[Unit]
+Description=Restrict ports 80/443 to Cloudflare edge ranges
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cloudflare-ufw.sh

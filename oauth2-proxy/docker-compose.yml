@@ -1,0 +1,29 @@
+services:
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
+    container_name: dev-oauth2-proxy
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:4180:4180"
+    command:
+      - --provider=github
+      - --http-address=0.0.0.0:4180
+      - --upstream=static://202
+      - --reverse-proxy=true
+      - --set-xauthrequest=true
+      - --skip-provider-button=true
+      # Nur dieses GitHub-Konto kommt durch.
+      - --github-user=@GITHUB_USER@
+      - --email-domain=*
+      # Alle Dienste unter *.@DOMAIN@ teilen sich die Session.
+      - --cookie-domain=.@DOMAIN@
+      - --cookie-secure=true
+      - --cookie-samesite=lax
+      - --cookie-expire=168h
+      - --whitelist-domain=.@DOMAIN@
+      # Fester Callback, damit die GitHub-App nur eine URL braucht.
+      - --redirect-url=https://auth.@DOMAIN@/oauth2/callback
+    # Kein Docker-Healthcheck: das Image ist distroless (keine Shell, kein
+    # wget). Ersatz: /ping auf 127.0.0.1:4180, geprueft vom Gateway-README.
+    # Faellt der Proxy aus, liefert nginx 500 und gibt nichts frei.

@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# devshare – fluechtige, IdP-geschuetzte Subdomains anlegen.
+#
+#   devshare 3001               -> https://dev-<zufall>.larsw.net -> 127.0.0.1:3001
+#   devshare                    fragt nach dem Port
+#   devshare 3001 --name wiki   eigene Kennung statt Zufall
+#   devshare 3001 --ttl 2h      Gueltigkeit (Standard 90m)
+#   devshare 3001 --permanent   laeuft nicht ab (mit Warnung und Rueckfrage)
+#   devshare list               aktive Freigaben
+#   devshare rm dev-x7k2        sofort beenden
+#
+# Jede Freigabe laeuft nach der TTL automatisch aus (systemd-Timer).
+
+set -euo pipefail
+
+MAP=/etc/nginx-dev/routes.map
+CONF=/etc/nginx-dev/nginx.conf
+SUFFIX=@DOMAIN@
+STATE=/var/lib/devshare
+DEFAULT_TTL=90m
+
+die()  { echo "Fehler: $*" >&2; exit 1; }
+note() { echo "  $*"; }
+
+need_root() {
+    [[ $EUID -eq 0 ]] || exec sudo -n "$0" "$@"
+}
+
+# ---------- Hilfsfunktionen ----------
+
+rand_name() {
+    # 6 Zeichen aus a-z0-9, ohne leicht verwechselbare
+    local chars=abcdefghjkmnpqrstuvwxyz23456789 out=""
+    for _ in $(seq 6); do
+        out+="${chars:RANDOM%${#chars}:1}"
+    done
+    echo "dev-$out"
+}
+
+valid_name() { [[ "$1" =~ ^dev-[a-z0-9-]{2,30}$ ]]; }
+
+backend_of() {
+    [[ -f $MAP ]] || return 0
+    awk -v h="$1.$SUFFIX" '$1 == h { print $2 }' "$MAP" | tr -d ';'
+}
+
+port_listening() {
+    ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1$"
+}
+
+reload_router() {
+    if ! nginx -t -q -c "$CONF" 2>/dev/null; then
+        die "Router-Konfiguration ungueltig, nichts geaendert"
+    fi
+    systemctl reload nginx-dev
+    sleep 0.5   # Workers uebernehmen die neue Config kurz danach
+}
+
+ttl_seconds() {
+    local t=$1
+    case "$t" in
+        *h) echo $(( ${t%h} * 3600 )) ;;
+        *m) echo $(( ${t%m} * 60 )) ;;
+        *s) echo "${t%s}" ;;
+        *)  echo "$t" ;;
+    esac
+}
+
+# ---------- Befehle ----------
+
+cmd_add() {
+    local port="" name="" ttl="$DEFAULT_TTL" permanent=0
+
+    # Erster Parameter ist der Port, wenn er numerisch ist
+    if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
+        port="$1"; shift
+    fi
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --name)      name="$2"; shift 2 ;;
+            --ttl)       ttl="$2";  shift 2 ;;
+            --permanent) permanent=1; shift ;;
+            *) die "Unbekannte Option: $1" ;;
+        esac
+    done
+
+    [[ $permanent -eq 1 && "$ttl" != "$DEFAULT_TTL" ]] \
+        && die "--permanent und --ttl schliessen sich aus"
+
+    # Port erfragen, wenn nicht im Befehl
+    if [[ -z "$port" ]]; then
+        [[ -t 0 ]] || die "Kein Port angegeben und keine Eingabe moeglich"
+        read -rp "Port des Dienstes: " port
+        [[ -n "$port" ]] || die "Abgebrochen"
+    fi
+    [[ "$port" =~ ^[0-9]+$ ]] || die "Port '$port' ist keine Zahl"
+
+    need_root "$@"
+
+    local host
+    if [[ -n "$name" ]]; then
+        host="dev-$name"
+        valid_name "$host" || die "Name '--name $name' ergibt '$host' (nur a-z, 0-9, '-')"
+        [[ -n "$(backend_of "$host")" ]] && die "$host.$SUFFIX ist bereits vergeben"
+    else
+        host=$(rand_name)
+        while [[ -n "$(backend_of "$host")" ]]; do host=$(rand_name); done
+    fi
+
+    local fqdn="$host.$SUFFIX"
+    local secs; secs=$(ttl_seconds "$ttl")
+
+    if [[ $permanent -eq 1 ]]; then
+        cat <<WARN >&2
+
+  ACHTUNG: --permanent legt eine dauerhaft oeffentliche URL an.
+
+    https://$fqdn  ->  127.0.0.1:$port
+
+  Sie laeuft nicht automatisch ab und muss mit
+  "devshare rm ${host#dev-}" von Hand entfernt werden.
+  Erreichbar bleibt sie nur mit gueltigem GitHub-Login.
+
+WARN
+        if [[ ! -t 0 ]]; then
+            die "Bestaetigung noetig, aber keine Eingabe moeglich. Ohne --permanent verwenden."
+        fi
+        read -rp "  Dauerhaft anlegen? [j/N] " answer
+        [[ "$answer" =~ ^[jJyY]$ ]] || { echo "  Abgebrochen." >&2; exit 1; }
+    fi
+
+    if port_listening "$port"; then
+        note "Port $port lauscht lokal."
+    else
+        note "WARNUNG: auf 127.0.0.1:$port lauscht nichts."
+        note "Die URL wird trotzdem angelegt, liefert aber 502 bis der Dienst laeuft."
+    fi
+
+    mkdir -p "$STATE"
+    printf '%-32s 127.0.0.1:%s;\n' "$fqdn" "$port" >> "$MAP"
+    reload_router
+
+    local expires; expires=$(( $(date +%s) + secs ))
+    if [[ $permanent -eq 1 ]]; then
+        printf '%s\t%s\t%s\t%s\n' "$fqdn" "$port" "0" "permanent" > "$STATE/$host"
+    else
+        printf '%s\t%s\t%s\t%s\n' "$fqdn" "$port" "$expires" "$ttl" > "$STATE/$host"
+
+        # Ablauf per transientem systemd-Timer (ueberlebt Logout und Reboot)
+        systemctl stop "devshare-expire-$host.timer" 2>/dev/null || true
+        systemd-run --quiet --collect --unit="devshare-expire-$host" \
+            --on-active="$ttl" \
+            /usr/local/bin/devshare _expire "$host" >/dev/null
+    fi
+
+    echo
+    echo "  https://$fqdn"
+    echo
+    note "127.0.0.1:$port  |  Anmeldung: GitHub"
+    if [[ $permanent -eq 1 ]]; then
+        note "Laeuft NICHT ab. Entfernen mit: devshare rm ${host#dev-}"
+    else
+        note "Laeuft ab in $ttl ($(date -d "@$expires" '+%d.%m. %H:%M'))."
+        note "Beenden:  devshare rm $host"
+    fi
+}
+
+cmd_remove() {
+    local host="${1:-}"
+    [[ -n "$host" ]] || die "Aufruf: devshare rm <name>"
+    host="${host%.$SUFFIX}"
+    [[ "$host" == dev-* ]] || host="dev-$host"
+    need_root "$@"
+
+    [[ -n "$(backend_of "$host")" ]] || die "$host.$SUFFIX ist nicht freigegeben"
+
+    sed -i "\|^$host\.$SUFFIX[[:space:]]|d" "$MAP"
+    reload_router
+    rm -f "$STATE/$host"
+    systemctl stop "devshare-expire-$host.timer" 2>/dev/null || true
+    echo "  $host.$SUFFIX beendet"
+}
+
+cmd_expire() {
+    local host="${1:-}"   # von systemd aufgerufen
+    [[ -n "$host" ]] || exit 0
+    [[ -n "$(backend_of "$host")" ]] || exit 0
+    sed -i "\|^$host\.$SUFFIX[[:space:]]|d" "$MAP"
+    nginx -t -q -c "$CONF" && systemctl reload nginx-dev
+    rm -f "$STATE/$host"
+}
+
+cmd_list() {
+    if ! ls "$STATE"/* >/dev/null 2>&1; then
+        echo "Keine aktiven Freigaben."
+        return 0
+    fi
+    printf '%-26s %-7s %-10s %s\n' "URL" "PORT" "RESTZEIT" "ABLAUF"
+    printf '%s\n' "---------------------------------------------------------------"
+    local now; now=$(date +%s)
+    for f in "$STATE"/*; do
+        local fqdn port exp ttl left
+        IFS=$'\t' read -r fqdn port exp ttl < "$f"
+        if [[ "$ttl" == "permanent" || "$exp" == "0" ]]; then
+            printf '%-26s %-7s %-10s %s\n' "https://$fqdn" "$port" "—" "PERMANENT"
+            continue
+        fi
+        left=$(( exp - now ))
+        (( left < 0 )) && left=0
+        printf '%-26s %-7s %-10s %s\n' \
+            "https://$fqdn" "$port" \
+            "$(printf '%dh%02dm' $((left/3600)) $(((left%3600)/60)))" \
+            "$(date -d "@$exp" '+%d.%m. %H:%M')"
+    done
+}
+
+case "${1:-}" in
+    list|ls)   cmd_list ;;
+    rm|remove) shift; cmd_remove "$@" ;;
+    _expire)   shift; cmd_expire "$@" ;;
+    -h|--help|help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *)
+        # Alles, was keine Zahl ist und kein Befehl, ist ein Fehler
+        if [[ -n "${1:-}" && ! "${1}" =~ ^[0-9]+$ && "${1}" != --* ]]; then
+            die "Unbekannter Befehl: $1 (siehe devshare --help)"
+        fi
+        cmd_add "$@"
+        ;;
+esac

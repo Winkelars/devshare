@@ -1,0 +1,25 @@
+[Unit]
+Description=dev gateway nginx (Cloudflare Tunnel entry point)
+Documentation=file:/etc/nginx-dev/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/nginx -t -q -c /etc/nginx-dev/nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/nginx-dev/nginx.conf -g "daemon off;"
+ExecReload=/usr/sbin/nginx -c /etc/nginx-dev/nginx.conf -s reload
+Restart=on-failure
+RestartSec=3s
+
+# Haertung: das Gateway braucht nur lesenden Zugriff auf seine Konfiguration
+# und Netzwerk. Loopback-Bindung ist die eigentliche Absicherung.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/nginx /run
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_CHOWN CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_SYS_CHROOT CAP_KILL
+
+[Install]
+WantedBy=multi-user.target

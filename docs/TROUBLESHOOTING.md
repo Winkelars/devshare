@@ -80,6 +80,16 @@ done
 
 Bleiben die Werte gleich, fehlt die URL im Header.
 
+## Es wird zweimal nach dem Port gefragt
+
+Behoben. Ursache war die Reihenfolge: der Port wurde interaktiv gelesen, danach
+erhöhte sich das Skript per `sudo` — wobei nur die Kommandozeilenargumente
+mitgehen, nicht die eingegebene Antwort. Der erhöhte Prozess fragte deshalb
+erneut.
+
+Seit dem Fix wird vor dem Parsen erhöht, es gibt also genau eine Abfrage.
+Betroffen waren nur Aufrufe ohne `sudo`, bei denen der Port fehlte.
+
 ## 502 Bad Gateway
 
 Das Backend lauscht nicht auf dem Port, den devshare eingetragen hat.

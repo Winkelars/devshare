@@ -77,6 +77,11 @@ ttl_seconds() {
 # ---------- Befehle ----------
 
 cmd_add() {
+    # Vor dem Parsen erhoehen: need_root startet das Skript per sudo neu und
+    # gibt nur "$@" weiter. Ein interaktiv abgefragter Port steht dort nicht
+    # drin und ginge verloren - das Skript wuerde ein zweites Mal fragen.
+    need_root "$@"
+
     local port="" name="" ttl="$DEFAULT_TTL" permanent=0
 
     # Erster Parameter ist der Port, wenn er numerisch ist
@@ -103,8 +108,6 @@ cmd_add() {
         [[ -n "$port" ]] || die "Abgebrochen"
     fi
     [[ "$port" =~ ^[0-9]+$ ]] || die "Port '$port' ist keine Zahl"
-
-    need_root "$@"
 
     local host
     if [[ -n "$name" ]]; then

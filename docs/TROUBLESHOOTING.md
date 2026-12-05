@@ -58,6 +58,28 @@ Häufige Abweichungen, die GitHub als Fehler wertet:
 Die *Homepage URL* ist ein anderes Feld — sie wird für diesen Fehler nicht
 geprüft.
 
+## Nach dem Login lande ich auf auth.<domain> statt auf der Freigabe
+
+Die Rückleitung nach dem Login kommt aus `X-Auth-Request-Redirect`. Steht dort
+nur ein Pfad (`/`), löst oauth2-proxy ihn relativ zum Host des Callbacks auf —
+also gegen `auth.<domain>`. Richtig ist die absolute URL:
+
+```nginx
+proxy_set_header X-Auth-Request-Redirect $scheme://$host$request_uri;
+```
+
+Prüfen lässt sich das ohne Login über die Größe der Redirect-Antwort: der
+State wächst mit der Länge des angefragten Pfads.
+
+```bash
+for p in / /abc; do
+  curl -sk -o /dev/null -w "$p %{size_download}\n" \
+    --resolve "dev-test.<domain>:443:127.0.0.1" "https://dev-test.<domain>$p"
+done
+```
+
+Bleiben die Werte gleich, fehlt die URL im Header.
+
 ## 502 Bad Gateway
 
 Das Backend lauscht nicht auf dem Port, den devshare eingetragen hat.

@@ -117,3 +117,63 @@ verschwunden sein, wenn ihre Zeit abgelaufen ist.
 | Router selbst | `/etc/nginx-dev/nginx.conf` |
 | Login-Proxy | `/opt/devshare/docker-compose.yml` |
 | Zugangsdaten | `/opt/devshare/.env` |
+
+## „missing github user" nach dem Login
+
+Der GitHub-Login hat funktioniert, aber das Konto steht nicht in der Allowlist.
+
+```bash
+devshare allow list
+sudo devshare allow add <login>
+```
+
+Prüfen, ob der Name exakt stimmt (Groß-/Kleinschreibung ist egal, der Login
+selbst nicht).
+
+## Jeder GitHub-Account kommt rein
+
+Die Allowlist ist leer. oauth2-proxy wertet das als „keine Einschränkung",
+nicht als „niemand".
+
+```bash
+grep OAUTH2_PROXY_GITHUB_USER /opt/devshare/.env
+devshare allow list
+```
+
+`devshare` schreibt bei leerer Liste den Platzhalter `__niemand__` — steht in
+`.env` ein leerer Wert, wurde die Datei von Hand bearbeitet.
+
+## Nach 8 Stunden fliegt jeder raus
+
+In der GitHub-OAuth-App ist **„Expire user access tokens"** aktiv. GitHub
+Tokens laufen dann nach 8 Stunden ab, und oauth2-proxy kann sie für GitHub
+**nicht** erneuern (GitHub ist OAuth2, nicht OIDC — der Provider kennt kein
+`RefreshSession`). `--cookie-refresh` prüft den Token nur erneut, es erneuert
+ihn nicht.
+
+Lösung: Häkchen in der OAuth-App entfernen. Die Session-Lebensdauer regelt
+dann `--cookie-expire` (12 h, verlängert sich bei Nutzung).
+
+## Kein Push bei neuen Zugriffsanfragen
+
+```bash
+docker compose -f /opt/devshare/docker-compose.yml logs request --tail=20
+```
+
+Häufigste Ursachen:
+
+| Meldung | Ursache |
+| --- | --- |
+| `ntfy fehlgeschlagen: HTTP Error 403` | `DEVSHARE_NTFY_URL` fehlt in `.env`, oder Cloudflare blockt den User-Agent (Fehler 1010) |
+| `ntfy fehlgeschlagen: URLError` | Host nicht erreichbar, DNS im Container |
+
+Die Anfrage wird auch ohne Push gespeichert — `devshare requests` zeigt sie.
+
+## Anfrage-Seite liefert 502
+
+```bash
+docker compose -f /opt/devshare/docker-compose.yml ps
+```
+
+Der Container `dev-access-request` lauscht auf `127.0.0.1:8089`. Läuft er nicht,
+gibt nginx 502.

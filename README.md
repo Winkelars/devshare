@@ -106,8 +106,10 @@ Das Skript legt an:
 | `/etc/nginx/sites-available/devshare` | externer Einstieg (TLS + Login) |
 | `/etc/nginx/sites-available/devshare-auth` | Login-Endpunkt `auth.<domain>` |
 | `/etc/systemd/system/nginx-dev.service` | Router-Unit |
-| `/opt/devshare/docker-compose.yml` | oauth2-proxy |
-| `/opt/devshare/.env` | Client-ID, Secret, Cookie-Secret (0600) |
+| `/opt/devshare/docker-compose.yml` | oauth2-proxy + Anfrage-Seite |
+| `/opt/devshare/.env` | Client-ID, Secret, Cookie-Secret, Allowlist (0600) |
+| `/opt/devshare/allowed-users` | wer sich anmelden darf |
+| `/opt/devshare/requests/` | eingegangene Zugriffsanfragen |
 
 Danach fehlt noch die GitHub-Anmeldung:
 
@@ -128,6 +130,8 @@ devshare 3001 --ttl 2h         # andere Lebensdauer
 devshare 3001 --permanent      # läuft nicht ab (Warnung + Rückfrage)
 devshare list                  # aktive Freigaben mit Restzeit
 devshare rm wiki               # sofort beenden
+devshare allow list            # wer darf sich anmelden
+devshare requests              # offene Zugriffsanfragen
 ```
 
 ### Lebensdauer
@@ -159,9 +163,56 @@ neu startet.
 
 - Der Router bindet **nur an Loopback**. Von außen ist 8090 nicht erreichbar.
 - Jede Anfrage geht durch `auth_request`; ohne gültige Session kein Byte.
-- Die Session gilt für alle Subdomains (Cookie-Domain `.<domain>`), 7 Tage.
+- Die Session gilt für alle Subdomains (Cookie-Domain `.<domain>`), 12 Stunden.
+  Sie verlängert sich, solange sie benutzt wird: stündlich prüft oauth2-proxy
+  den Zugang erneut gegen GitHub.
 - Zugelassen wird genau ein GitHub-Konto (`--github-user`), oder eine
   Organisation (`--github-org`).
+
+## Wer darf rein
+
+Zwei Schichten, getrennt voneinander:
+
+- **Authentifizierung** macht GitHub. Wer sich nicht als gültiges
+  GitHub-Konto anmeldet, kommt an keiner Stelle weiter.
+- **Autorisierung** macht eine Allowlist. Ein gültiges GitHub-Konto allein
+  reicht nicht.
+
+Die Liste liegt in `/opt/devshare/allowed-users` (ein Login pro Zeile) und wird
+als `--github-user` an oauth2-proxy übergeben:
+
+```bash
+devshare allow list
+sudo devshare allow add octocat
+sudo devshare allow remove octocat
+```
+
+Der letzte Eintrag lässt sich nur mit `--force` entfernen — sonst sperrst du
+dich selbst aus.
+
+> **Wichtig:** Eine *leere* Liste bedeutet bei oauth2-proxy nicht „niemand",
+> sondern „keine Einschränkung" — dann kommt **jeder** GitHub-Account durch.
+> `devshare` schreibt deshalb einen Platzhalter, wenn die Liste leer wäre.
+
+Alternativ zu einzelnen Konten lässt sich eine Organisation oder ein Team
+zulassen (`OAUTH2_PROXY_GITHUB_ORG`, `OAUTH2_PROXY_GITHUB_TEAM` in `.env`).
+
+### Zugriff anfragen
+
+Unter `https://auth.<domain>/request` liegt eine öffentliche Seite ohne
+Anmeldung (wer keinen Zugang hat, kann sich sonst nicht anmelden). Dort trägt
+man den GitHub-Benutzernamen ein:
+
+```bash
+devshare requests              # offene Anfragen ansehen
+sudo devshare allow add <login>
+```
+
+Mit gesetzter `DEVSHARE_NTFY_URL` kommt jede Anfrage zusätzlich als Push aufs
+Handy. Freigegeben wird trotzdem von Hand — die Seite ist nur ein Postfach.
+
+Der eingetragene Name ist dabei unverbindlich: freigegeben wird der *Name*,
+hereinkommen kann nur, wer sich tatsächlich mit genau diesem Konto anmeldet.
 
 ### Wenn der Server auch Cloudflare nutzt
 
@@ -194,7 +245,7 @@ bin/devshare              CLI
 nginx/devshare.conf       externer Einstieg: TLS, auth_request, Proxy zum Router
 nginx/auth.conf           Login-Endpunkt auth.<domain>
 nginx/router.conf         interner Router auf 127.0.0.1:8090
-oauth2-proxy/             Compose-Datei für den Login-Proxy
+oauth2-proxy/             Login-Proxy, Anfrage-Seite, Allowlist-Beispiel
 systemd/nginx-dev.service Router-Unit
 extras/cloudflare-ufw.sh  optional: 80/443 nur für Cloudflare öffnen
 install.sh                Einrichtung

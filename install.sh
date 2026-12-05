@@ -110,7 +110,17 @@ echo "  installiert"
 
 step "oauth2-proxy"
 install -d -m 755 /opt/devshare
+install -m 644 "$REPO_DIR/oauth2-proxy/request.py" /opt/devshare/request.py
 render "$REPO_DIR/oauth2-proxy/docker-compose.yml" /opt/devshare/docker-compose.yml
+
+# Freigabeliste und Anfrage-Ordner
+if [[ ! -f /opt/devshare/allowed-users ]]; then
+    render "$REPO_DIR/oauth2-proxy/allowed-users.example" /opt/devshare/allowed-users
+    # Erstnutzer eintragen, sonst kommt niemand durch
+    echo "$GITHUB_USER" >> /opt/devshare/allowed-users
+    echo "  allowed-users angelegt ($GITHUB_USER)"
+fi
+install -d -m 777 /opt/devshare/requests
 
 if [[ ! -f /opt/devshare/.env ]]; then
     COOKIE="$(openssl rand -hex 16)"
@@ -122,6 +132,13 @@ OAUTH2_PROXY_CLIENT_SECRET=CHANGEME
 
 # Signiert die Session-Cookies. Aendern = alle Logins ungueltig.
 OAUTH2_PROXY_COOKIE_SECRET=$COOKIE
+
+# Allowlist (kommagetrennt). Gepflegt mit: devshare allow add|remove|list
+OAUTH2_PROXY_GITHUB_USER=$GITHUB_USER
+
+# Push bei neuen Zugriffsanfragen (optional)
+# DEVSHARE_NTFY_URL=https://ntfy.example.com
+# DEVSHARE_NTFY_TOPIC=devshare-access
 EOF
     chmod 600 /opt/devshare/.env
     warn "Client-ID und Secret in /opt/devshare/.env eintragen."

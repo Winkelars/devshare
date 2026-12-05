@@ -13,17 +13,61 @@ services:
       - --reverse-proxy=true
       - --set-xauthrequest=true
       - --skip-provider-button=true
-      # Nur dieses GitHub-Konto kommt durch.
-      - --github-user=@GITHUB_USER@
       - --email-domain=*
-      # Alle Dienste unter *.@DOMAIN@ teilen sich die Session.
+
+      # --- Wer darf rein ------------------------------------------------
+      # Die Allowlist kommt aus OAUTH2_PROXY_GITHUB_USER (siehe .env),
+      # gepflegt mit "devshare allow add|remove". Bewusst nicht als Flag
+      # hier, damit die Liste an einer Stelle steht.
+      #
+      # Wichtig: ist die Liste leer, greift KEINE Einschraenkung und jeder
+      # GitHub-Account kommt durch. devshare schreibt deshalb einen
+      # Platzhalter, wenn die Liste leer waere.
+      #
+      # Alternative Einschraenkung: eine Organisation oder ein Team.
+      - --github-org=${OAUTH2_PROXY_GITHUB_ORG:-}
+      - --github-team=${OAUTH2_PROXY_GITHUB_TEAM:-}
+
+      # --- Session ------------------------------------------------------
+      # GitHub ist OAuth2, nicht OIDC: der Provider implementiert
+      # RefreshSession nicht (oauth2-proxy: "not supported by all
+      # providers"). --cookie-refresh funktioniert hier nur als
+      # erneute Pruefung des Access-Tokens gegen GitHub, nicht als
+      # Token-Erneuerung.
+      #
+      # Folge: laufen die GitHub-Tokens ab (OAuth-App -> "Expire user
+      # access tokens"), endet die Session spaetestens mit dem Token.
+      # Fuer stabile Sessions Token-Ablauf in der GitHub-App ausschalten.
+      # Im Gegenzug wird hier stuendlich gegen GitHub geprueft, damit ein
+      # entzogener Zugriff schnell wirkt.
+      - --cookie-refresh=1h
+      - --cookie-expire=12h
       - --cookie-domain=.@DOMAIN@
       - --cookie-secure=true
       - --cookie-samesite=lax
-      - --cookie-expire=168h
       - --whitelist-domain=.@DOMAIN@
+
       # Fester Callback, damit die GitHub-App nur eine URL braucht.
       - --redirect-url=https://auth.@DOMAIN@/oauth2/callback
     # Kein Docker-Healthcheck: das Image ist distroless (keine Shell, kein
-    # wget). Ersatz: /ping auf 127.0.0.1:4180, geprueft vom Gateway-README.
+    # wget). Ersatz: /ping auf 127.0.0.1:4180.
     # Faellt der Proxy aus, liefert nginx 500 und gibt nichts frei.
+
+  # Zugriffsanfragen: oeffentliche Seite unter auth.@DOMAIN@/request,
+  # schickt neue Anfragen als Push und legt sie in /opt/devshare/requests ab.
+  request:
+    image: python:3.12-alpine
+    container_name: dev-access-request
+    restart: unless-stopped
+    command: ["python3", "/app/request.py"]
+    environment:
+      - DEVSHARE_DOMAIN=@DOMAIN@
+      # Push bei neuer Anfrage. Leer lassen schaltet die Benachrichtigung ab.
+      - DEVSHARE_NTFY_URL=${DEVSHARE_NTFY_URL:-}
+      - DEVSHARE_NTFY_TOPIC=${DEVSHARE_NTFY_TOPIC:-devshare-access}
+    volumes:
+      - ./request.py:/app/request.py:ro
+      - ./requests:/data
+      - ./allowed-users:/data/allowed-users:ro
+    ports:
+      - "127.0.0.1:8089:8089"

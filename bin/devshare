@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # devshare – fluechtige, IdP-geschuetzte Subdomains anlegen.
 #
-#   devshare 3001               -> https://dev-<zufall>.<domain> -> 127.0.0.1:3001
+#   devshare 3001               -> https://dev-<zufall>.@DOMAIN@ -> 127.0.0.1:3001
 #   devshare                    fragt nach dem Port
 #   devshare 3001 --name wiki   eigene Kennung statt Zufall
 #   devshare 3001 --ttl 2h      Gueltigkeit (Standard 90m)
 #   devshare 3001 --permanent   laeuft nicht ab (mit Warnung und Rueckfrage)
 #   devshare list               aktive Freigaben
 #   devshare rm dev-x7k2        sofort beenden
+#   devshare allow add <login>  GitHub-Konto freischalten
+#   devshare allow list         wer darf sich anmelden
+#   devshare requests           offene Zugriffsanfragen
 #
 # Jede Freigabe laeuft nach der TTL automatisch aus (systemd-Timer).
 
@@ -18,6 +21,10 @@ CONF=/etc/nginx-dev/nginx.conf
 SUFFIX=@DOMAIN@
 STATE=/var/lib/devshare
 DEFAULT_TTL=90m
+PROXY_DIR=/opt/devshare
+ALLOWED=$PROXY_DIR/allowed-users
+REQUESTS=$PROXY_DIR/requests/requests
+ENVFILE=$PROXY_DIR/.env
 
 die()  { echo "Fehler: $*" >&2; exit 1; }
 note() { echo "  $*"; }
@@ -215,7 +222,114 @@ cmd_list() {
     done
 }
 
+# ---------- Allowlist ----------
+
+valid_login() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]]; }
+
+allowed_logins() {
+    [[ -f $ALLOWED ]] || return 0
+    awk '!/^[[:space:]]*#/ && NF { print $1 }' "$ALLOWED"
+}
+
+# Schreibt die Liste in .env und startet den Proxy neu, wenn sie sich aendert.
+sync_allowed() {
+    local list sentinel
+    list=$(allowed_logins | paste -sd, -)
+
+    # Leere Liste waere gefaehrlich: oauth2-proxy laesst dann JEDEN durch.
+    if [[ -z "$list" ]]; then
+        sentinel="__niemand__"
+        warn_empty=1
+        list="$sentinel"
+    fi
+
+    if grep -q '^OAUTH2_PROXY_GITHUB_USER=' "$ENVFILE"; then
+        local current
+        current=$(awk -F= '/^OAUTH2_PROXY_GITHUB_USER=/{sub(/^[^=]*=/,"");print}' "$ENVFILE")
+        [[ "$current" == "$list" ]] && { echo "  Liste unveraendert."; return 0; }
+        sed -i "s|^OAUTH2_PROXY_GITHUB_USER=.*|OAUTH2_PROXY_GITHUB_USER=$list|" "$ENVFILE"
+    else
+        printf '\nOAUTH2_PROXY_GITHUB_USER=%s\n' "$list" >> "$ENVFILE"
+    fi
+
+    ( cd "$PROXY_DIR" && docker compose up -d oauth2-proxy >/dev/null 2>&1 ) \
+        || die "oauth2-proxy konnte nicht neu gestartet werden"
+    echo "  Proxy neu gestartet."
+    [[ "${warn_empty:-0}" == 1 ]] && echo "  WARNUNG: Liste ist leer. Es kommt niemand durch."
+    return 0
+}
+
+cmd_allow() {
+    local action="${1:-list}"
+    shift || true
+
+    case "$action" in
+        list)
+            need_root "$@"
+            echo "Freigegebene GitHub-Logins:"
+            local n=0
+            while read -r l; do echo "  $l"; n=$((n+1)); done < <(allowed_logins)
+            (( n == 0 )) && echo "  (keine – es kommt niemand durch)"
+            echo
+            echo "Datei: $ALLOWED"
+            ;;
+        add)
+            local login="${1:-}"
+            [[ -n "$login" ]] || die "Aufruf: devshare allow add <github-login>"
+            valid_login "$login" || die "'$login' ist kein gueltiger GitHub-Login"
+            need_root "$@"
+            if allowed_logins | grep -qix "$login"; then
+                echo "  $login ist bereits freigegeben."
+                return 0
+            fi
+            printf '%s\n' "$login" >> "$ALLOWED"
+            echo "  $login freigegeben."
+            sync_allowed
+            # Offene Anfrage als erledigt entfernen
+            if [[ -s $REQUESTS ]]; then
+                awk -F'\t' -v l="$login" 'tolower($2) != tolower(l)' "$REQUESTS" > "$REQUESTS.tmp" \
+                    && mv "$REQUESTS.tmp" "$REQUESTS"
+            fi
+            ;;
+        remove|rm)
+            local login="${1:-}"
+            [[ -n "$login" ]] || die "Aufruf: devshare allow remove <github-login>"
+            need_root "$@"
+            allowed_logins | grep -qix "$login" \
+                || die "$login ist nicht freigegeben"
+            local count; count=$(allowed_logins | wc -l)
+            if (( count <= 1 )) && [[ "${2:-}" != "--force" ]]; then
+                printf '\n  %s ist der letzte Eintrag.\n' "$login" >&2
+                echo "  Danach kommt niemand mehr durch, auch du nicht." >&2
+                echo "  Trotzdem: devshare allow remove $login --force" >&2
+                exit 1
+            fi
+            sed -i "\|^${login}\$|Id" "$ALLOWED"
+            echo "  $login entzogen."
+            sync_allowed
+            ;;
+        *)
+            die "Unbekannt: allow $action (list|add|remove)"
+            ;;
+    esac
+}
+
+cmd_requests() {
+    need_root "$@"
+    if [[ ! -s $REQUESTS ]]; then
+        echo "Keine offenen Anfragen."
+        return 0
+    fi
+    printf '%-20s %-20s %-16s %s\n' "ZEIT" "LOGIN" "IP" "NOTIZ"
+    printf '%s\n' "-----------------------------------------------------------------------"
+    awk -F'\t' '{ printf "%-20s %-20s %-16s %s\n", $1, $2, $3, $4 }' "$REQUESTS"
+    echo
+    echo "Freigeben mit:  devshare allow add <login>"
+}
+
 case "${1:-}" in
+    allow)     shift; cmd_allow "$@" ;;
+    requests|req) shift; cmd_requests "$@" ;;
     list|ls)   cmd_list ;;
     rm|remove) shift; cmd_remove "$@" ;;
     _expire)   shift; cmd_expire "$@" ;;

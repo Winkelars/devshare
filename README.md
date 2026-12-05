@@ -91,7 +91,7 @@ Jeder andere DNS-Provider mit certbot-Plugin funktioniert genauso.
 ## Installation
 
 ```bash
-git clone https://github.com/<user>/devshare.git
+git clone https://github.com/Winkelars/devshare.git
 cd devshare
 sudo ./install.sh --domain example.com --github-user deinname
 ```

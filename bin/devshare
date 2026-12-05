@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # devshare – fluechtige, IdP-geschuetzte Subdomains anlegen.
 #
-#   devshare 3001               -> https://dev-<zufall>.larsw.net -> 127.0.0.1:3001
+#   devshare 3001               -> https://dev-<zufall>.<domain> -> 127.0.0.1:3001
 #   devshare                    fragt nach dem Port
 #   devshare 3001 --name wiki   eigene Kennung statt Zufall
 #   devshare 3001 --ttl 2h      Gueltigkeit (Standard 90m)

@@ -30,8 +30,11 @@ ENVFILE=$PROXY_DIR/.env
 die()  { echo "Fehler: $*" >&2; exit 1; }
 note() { echo "  $*"; }
 
+# Kein automatisches sudo: der Aufrufer entscheidet ueber die Erhoehung.
 need_root() {
-    [[ $EUID -eq 0 ]] || exec sudo -n "$0" "$@"
+    if [[ $EUID -ne 0 ]]; then
+        die "Bitte mit sudo aufrufen: sudo $0 $*"
+    fi
 }
 
 # ---------- Hilfsfunktionen ----------

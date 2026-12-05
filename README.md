@@ -124,6 +124,15 @@ Danach fehlt noch die GitHub-Anmeldung:
 
 ## Benutzung
 
+`devshare` schreibt nach `/etc/nginx-dev` und `/var/lib/devshare` und lädt
+nginx neu. Es **erhöht sich nicht selbst** — Aufrufe, die root brauchen,
+müssen mit `sudo` kommen:
+
+```bash
+sudo devshare 3001
+devshare list          # Lesen funktioniert ohne root
+```
+
 ```bash
 devshare 3001                  # 90 Minuten
 devshare                       # fragt nach dem Port

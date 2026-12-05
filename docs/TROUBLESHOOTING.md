@@ -90,6 +90,11 @@ erneut.
 Seit dem Fix wird vor dem Parsen erhöht, es gibt also genau eine Abfrage.
 Betroffen waren nur Aufrufe ohne `sudo`, bei denen der Port fehlte.
 
+## „Bitte mit sudo aufrufen"
+
+So gewollt. `devshare` eskaliert nicht selbst — wer nach `/etc` schreibt,
+soll das ausdrücklich tun. Lesende Befehle (`list`) brauchen kein root.
+
 ## 502 Bad Gateway
 
 Das Backend lauscht nicht auf dem Port, den devshare eingetragen hat.

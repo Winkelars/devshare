@@ -1,12 +1,21 @@
 # Fehlersuche
 
+`<prefix>` ist das Installationsverzeichnis, standardmäßig `/opt/devshare`,
+mit `install.sh --prefix …` verlegbar. Welchen Pfad deine Installation nutzt,
+zeigt:
+
+```bash
+grep PROXY_DIR /usr/local/bin/devshare
+```
+
+
 ## Ich bekomme einen Redirect zu GitHub, aber danach eine Fehlerseite
 
 Die GitHub-OAuth-App fehlt oder die Daten stimmen nicht.
 
 ```bash
-grep -c CHANGEME /opt/devshare/.env     # muss 0 sein
-docker compose -f /opt/devshare/docker-compose.yml logs --tail=20
+grep -c CHANGEME <prefix>/.env     # muss 0 sein
+docker compose -f <prefix>/docker-compose.yml logs --tail=20
 ```
 
 Häufige Ursachen:
@@ -20,7 +29,7 @@ Häufige Ursachen:
 Nach einer Änderung an `.env` den Proxy neu starten:
 
 ```bash
-cd /opt/devshare && docker compose up -d --force-recreate
+cd <prefix> && docker compose up -d --force-recreate
 ```
 
 ## 502 Bad Gateway
@@ -99,7 +108,7 @@ sudo systemctl reload nginx-dev
 
 ```bash
 systemctl status nginx-dev
-docker compose -f /opt/devshare/docker-compose.yml ps
+docker compose -f <prefix>/docker-compose.yml ps
 systemctl status nginx
 ```
 
@@ -115,8 +124,8 @@ verschwunden sein, wenn ihre Zeit abgelaufen ist.
 | TLS, Login, Weiterleitung | `/etc/nginx/sites-available/devshare` |
 | Host → Backend | `/etc/nginx-dev/routes.map` |
 | Router selbst | `/etc/nginx-dev/nginx.conf` |
-| Login-Proxy | `/opt/devshare/docker-compose.yml` |
-| Zugangsdaten | `/opt/devshare/.env` |
+| Login-Proxy | `<prefix>/docker-compose.yml` |
+| Zugangsdaten | `<prefix>/.env` |
 
 ## „missing github user" nach dem Login
 
@@ -136,7 +145,7 @@ Die Allowlist ist leer. oauth2-proxy wertet das als „keine Einschränkung",
 nicht als „niemand".
 
 ```bash
-grep OAUTH2_PROXY_GITHUB_USER /opt/devshare/.env
+grep OAUTH2_PROXY_GITHUB_USER <prefix>/.env
 devshare allow list
 ```
 
@@ -157,7 +166,7 @@ dann `--cookie-expire` (12 h, verlängert sich bei Nutzung).
 ## Kein Push bei neuen Zugriffsanfragen
 
 ```bash
-docker compose -f /opt/devshare/docker-compose.yml logs request --tail=20
+docker compose -f <prefix>/docker-compose.yml logs request --tail=20
 ```
 
 Häufigste Ursachen:
@@ -172,7 +181,7 @@ Die Anfrage wird auch ohne Push gespeichert — `devshare requests` zeigt sie.
 ## Anfrage-Seite liefert 502
 
 ```bash
-docker compose -f /opt/devshare/docker-compose.yml ps
+docker compose -f <prefix>/docker-compose.yml ps
 ```
 
 Der Container `dev-access-request` lauscht auf `127.0.0.1:8089`. Läuft er nicht,

@@ -96,6 +96,19 @@ cd devshare
 sudo ./install.sh --domain example.com --github-user deinname
 ```
 
+Das Installationsverzeichnis ist standardmäßig `/opt/devshare`. Mit
+`--prefix /pfad/dazu` lässt es sich verlegen — sinnvoll, wenn deine übrigen
+Container unter einem anderen Dach liegen:
+
+```bash
+sudo ./install.sh --prefix  /home/benutzer/Production/devshare \
+                  --domain  example.com --github-user deinname
+```
+
+Alle Pfade in dieser Anleitung zeigen auf `/opt/devshare`; mit `--prefix`
+entsprechend auf das gewählte Verzeichnis. Der Befehl `devshare` kennt den
+Pfad, du musst ihn nirgends doppelt eintragen.
+
 Das Skript legt an:
 
 | Pfad | Inhalt |
@@ -107,7 +120,7 @@ Das Skript legt an:
 | `/etc/nginx/sites-available/devshare-auth` | Login-Endpunkt `auth.<domain>` |
 | `/etc/systemd/system/nginx-dev.service` | Router-Unit |
 | `/opt/devshare/docker-compose.yml` | oauth2-proxy + Anfrage-Seite |
-| `/opt/devshare/.env` | Client-ID, Secret, Cookie-Secret, Allowlist (0600) |
+| `<prefix>/.env` | Client-ID, Secret, Cookie-Secret, Allowlist (0600) |
 | `/opt/devshare/allowed-users` | wer sich anmelden darf |
 | `/opt/devshare/requests/` | eingegangene Zugriffsanfragen |
 
@@ -116,7 +129,7 @@ Danach fehlt noch die GitHub-Anmeldung:
 1. **https://github.com/settings/developers** → *OAuth Apps* → *New OAuth App*
    - Homepage: `https://auth.example.com`
    - Callback: `https://auth.example.com/oauth2/callback`
-2. Client-ID und Secret in `/opt/devshare/.env` eintragen
+2. Client-ID und Secret in `<prefix>/.env` eintragen
 3. `cd /opt/devshare && docker compose up -d`
 4. Testen: `devshare 8000`
 

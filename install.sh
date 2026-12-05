@@ -9,7 +9,6 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PREFIX="/opt/devshare"
 DOMAIN=""
 GITHUB_USER=""
 GITHUB_ORG=""
@@ -27,7 +26,6 @@ usage() {
     cat <<'EOF'
 
 Optionen:
-  --prefix <dir>         Installationsverzeichnis (Standard /opt/devshare)
   --domain <name>        oeffentliche Domain (Pflicht), z. B. example.com
   --github-user <login>  genau ein GitHub-Konto zulassen
   --github-org <org>     stattdessen eine ganze Organisation zulassen
@@ -40,7 +38,6 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --prefix)      PREFIX="$2"; shift 2 ;;
         --domain)      DOMAIN="$2"; shift 2 ;;
         --github-user) GITHUB_USER="$2"; shift 2 ;;
         --github-org)  GITHUB_ORG="$2"; shift 2 ;;
@@ -114,27 +111,27 @@ echo "  installiert"
 step "oauth2-proxy"
 if docker ps --format '{{.Names}}' | grep -qx dev-oauth2-proxy; then
     running=$(docker inspect dev-oauth2-proxy --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null || true)
-    if [[ -n "$running" && "$running" != "$PREFIX" ]]; then
+    if [[ -n "$running" && "$running" != /opt/devshare ]]; then
         die "dev-oauth2-proxy laeuft bereits aus $running.
-Bitte dort 'docker compose down' ausfuehren, oder --prefix $running verwenden."
+Bitte dort zuerst 'docker compose down' ausfuehren."
     fi
 fi
-install -d -m 755 "$PREFIX"
-install -m 644 "$REPO_DIR/oauth2-proxy/request.py" "$PREFIX/request.py"
-render "$REPO_DIR/oauth2-proxy/docker-compose.yml" "$PREFIX/docker-compose.yml"
+install -d -m 755 /opt/devshare
+install -m 644 "$REPO_DIR/oauth2-proxy/request.py" "/opt/devshare/request.py"
+render "$REPO_DIR/oauth2-proxy/docker-compose.yml" "/opt/devshare/docker-compose.yml"
 
 # Freigabeliste und Anfrage-Ordner
-if [[ ! -f "$PREFIX/allowed-users" ]]; then
-    render "$REPO_DIR/oauth2-proxy/allowed-users.example" "$PREFIX/allowed-users"
+if [[ ! -f "/opt/devshare/allowed-users" ]]; then
+    render "$REPO_DIR/oauth2-proxy/allowed-users.example" "/opt/devshare/allowed-users"
     # Erstnutzer eintragen, sonst kommt niemand durch
-    echo "$GITHUB_USER" >> "$PREFIX/allowed-users"
+    echo "$GITHUB_USER" >> "/opt/devshare/allowed-users"
     echo "  allowed-users angelegt ($GITHUB_USER)"
 fi
-install -d -m 777 "$PREFIX/requests"
+install -d -m 777 "/opt/devshare/requests"
 
-if [[ ! -f "$PREFIX/.env" ]]; then
+if [[ ! -f "/opt/devshare/.env" ]]; then
     COOKIE="$(openssl rand -hex 16)"
-    cat > "$PREFIX/.env" <<EOF
+    cat > "/opt/devshare/.env" <<EOF
 # GitHub-OAuth-App: https://github.com/settings/developers -> OAuth Apps -> New
 # Callback-URL: https://auth.$DOMAIN/oauth2/callback
 OAUTH2_PROXY_CLIENT_ID=CHANGEME
@@ -150,15 +147,15 @@ OAUTH2_PROXY_GITHUB_USER=$GITHUB_USER
 # DEVSHARE_NTFY_URL=https://ntfy.example.com
 # DEVSHARE_NTFY_TOPIC=devshare-access
 EOF
-    chmod 600 "$PREFIX/.env"
-    warn "Client-ID und Secret in $PREFIX/.env eintragen."
+    chmod 600 "/opt/devshare/.env"
+    warn "Client-ID und Secret in /opt/devshare/.env eintragen."
     warn "Callback-URL fuer die GitHub-App: https://auth.$DOMAIN/oauth2/callback"
 else
     echo "  .env existiert, unveraendert gelassen"
 fi
 
 if [[ $SKIP_PROXY -eq 0 ]]; then
-    ( cd "$PREFIX" && docker compose up -d ) || warn "oauth2-proxy konnte nicht starten"
+    ( cd /opt/devshare && docker compose up -d ) || warn "oauth2-proxy konnte nicht starten"
 else
     echo "  uebersprungen (--skip-proxy)"
 fi
@@ -224,8 +221,8 @@ Fertig.
        https://github.com/settings/developers -> OAuth Apps -> New
        Homepage:      https://auth.$DOMAIN
        Callback-URL:  https://auth.$DOMAIN/oauth2/callback
-  2. Client-ID und Secret in $PREFIX/.env eintragen
-  3. cd $PREFIX && docker compose up -d
+  2. Client-ID und Secret in /opt/devshare/.env eintragen
+  3. cd /opt/devshare && docker compose up -d
   4. Test:  devshare 8000   (irgendein lokaler Port)
 
   DNS: *.$DOMAIN muss auf diesen Server zeigen.
